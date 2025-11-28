@@ -71,12 +71,16 @@ function connect() {
     connectButton.innerText = "Đang kết nối...";
     loginStatusText.innerText = "Đang thử kết nối...";
 
-    // Tạo kết nối WebSocket
-    // Lưu ý: "ws://" cho WebSocket thường
     const serverUrl = `ws://${ip}:${port}`;
     console.log(`Connecting to: ${serverUrl}`);
     
-    socket = new WebSocket(serverUrl);
+    try {
+        socket = new WebSocket(serverUrl);
+    } catch (e) {
+        console.error("Lỗi tạo WebSocket:", e);
+        showLoginView("Địa chỉ không hợp lệ", true);
+        return;
+    }
 
     // --- SỰ KIỆN SOCKET ---
 
@@ -97,15 +101,21 @@ function connect() {
         socket = null;
     };
 
+    // --- [QUAN TRỌNG] ĐÃ SỬA LOGIC ONMESSAGE ---
     socket.onmessage = function(event) {
-        // Nhận dữ liệu từ server
+        // Chỉ log ra console để debug, không hiện popup lung tung
         console.log(`[RECEIVED]: ${event.data}`);
+        
         try {
+            // Bỏ qua tin nhắn rỗng
+            if (!event.data) return;
+
             const data = JSON.parse(event.data);
             handleServerResponse(data);
         } catch (e) {
-            console.error("Non-JSON received:", event.data);
-            showModal("Thông báo từ Server", `<p>${event.data}</p>`);
+            // Nếu server gửi text không phải JSON, chỉ warn trong console
+            // KHÔNG hiện modal thông báo lỗi nữa
+            console.warn("Dữ liệu nhận được không phải JSON:", event.data);
         }
     };
 }
@@ -160,12 +170,13 @@ function handleServerResponse(data) {
             break;
 
         case "error":
-            showModal("Lỗi", `<p style="color:red; font-weight:bold;">${payload}</p>`);
+            showModal("Lỗi từ Server", `<p style="color:red; font-weight:bold;">${payload}</p>`);
             break;
 
         default:
-            // Các tin nhắn text thông thường
-            showModal("Thông báo", `<pre>${JSON.stringify(payload, null, 2)}</pre>`);
+            // --- [QUAN TRỌNG] ĐÃ SỬA ---
+            // Nếu lệnh lạ (hoặc không có payload), chỉ log console, KHÔNG hiện modal
+            console.log("Lệnh chưa được xử lý hoặc tin nhắn hệ thống:", data);
             break;
     }
 }
@@ -183,26 +194,35 @@ function showModal(title, htmlContent) {
 
 function showTableModal(title, listData) {
     if (!Array.isArray(listData) || listData.length === 0) {
-        showModal(title, "<p>Danh sách trống.</p>");
+        showModal(title, "<p>Danh sách trống hoặc không lấy được dữ liệu.</p>");
         return;
     }
-    // Tạo bảng động từ keys của object đầu tiên
+    // Tạo bảng động
     let html = '<table class="result-table"><thead><tr>';
-    const headers = Object.keys(listData[0]);
-    headers.forEach(h => html += `<th>${h.toUpperCase()}</th>`);
-    html += '</tr></thead><tbody>';
-    
-    listData.forEach(row => {
-        html += '<tr>';
-        headers.forEach(key => html += `<td>${row[key]}</td>`);
-        html += '</tr>';
-    });
+    // Lấy header, kiểm tra nếu row là object
+    const firstRow = listData[0];
+    if (typeof firstRow === 'object' && firstRow !== null) {
+        const headers = Object.keys(firstRow);
+        headers.forEach(h => html += `<th>${h.toUpperCase()}</th>`);
+        html += '</tr></thead><tbody>';
+        
+        listData.forEach(row => {
+            html += '<tr>';
+            headers.forEach(key => html += `<td>${row[key]}</td>`);
+            html += '</tr>';
+        });
+    } else {
+        // Trường hợp data là mảng string đơn giản
+        html += '<th>VALUE</th></tr></thead><tbody>';
+        listData.forEach(row => html += `<tr><td>${row}</td></tr>`);
+    }
+
     html += '</tbody></table>';
     showModal(title, html);
 }
 
 function showImageModal(title, url) {
-    const html = `<img src="${url}" class="screenshot-img" alt="Screenshot">`;
+    const html = `<img src="${url}" class="screenshot-img" alt="Screenshot" onerror="this.src=''; this.alt='Lỗi tải ảnh. Kiểm tra lại server file handler.';">`;
     showModal(title, html);
     setupDownloadLink(url, `screenshot_${Date.now()}.png`);
 }
@@ -210,7 +230,7 @@ function showImageModal(title, url) {
 function showVideoModal(title, url) {
     const html = `
         <div style="text-align:center">
-            <video controls autoplay style="max-height: 60vh;">
+            <video controls autoplay style="max-height: 60vh; max-width: 100%;">
                 <source src="${url}" type="video/mp4">
                 Trình duyệt không hỗ trợ video này.
             </video>
@@ -261,7 +281,10 @@ document.getElementById("btn-screen-record").onclick = () => {
     const sec = parseInt(document.getElementById("record-duration").value);
     if(sec > 0) {
         sendSocketMessage("screen_record", { duration: sec });
+        // Chỉ hiện alert nhẹ, không chặn UI
         alert(`Đang yêu cầu quay video trong ${sec} giây. Vui lòng đợi...`);
+    } else {
+        alert("Thời gian phải lớn hơn 0");
     }
 };
 
